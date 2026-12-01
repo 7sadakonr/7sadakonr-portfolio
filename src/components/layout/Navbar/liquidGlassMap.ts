@@ -8,47 +8,109 @@ export function supportsLiquidRefraction(): boolean {
   return chromium && !!CSS.supports?.('backdrop-filter', 'url(#x)')
 }
 
-const MAP_WIDTH = 256
-const MAP_HEIGHT = 80
-// How far the bend reaches in from each edge, as a fraction of that axis (0.5 would meet in the middle).
-const REACH = 0.45
-// Peak channel offset from neutral (128) at the very edge.
-const PEAK = 90
+/** Displacement scale for the glass filter: a full-strength rim pixel pulls from about half this far away. */
+export const REFRACTION_SCALE = 198
 
-/** Signed channel offset along one axis: negative on the near edge, positive on the far edge, 0 in the middle. */
-function bend(index: number, size: number): number {
-  const position = index / (size - 1)
-  const edge = Math.min(position, 1 - position)
-  const strength = Math.max(0, 1 - edge / REACH) ** 2
-  return (position < 0.5 ? -1 : 1) * PEAK * strength
-}
-
-let cached: string | null = null
+const NEUTRAL = 128
+// Channel offset from neutral at the very edge.
+const PEAK = 126
+const TILE = 128
 
 /**
- * Displacement map for the glass rim: each edge samples slightly outward, easing (quadratically) to
- * neutral near the middle. R only varies across and G only down, and feImage stretches the map to the
- * element box, so a single map fits every size.
+ * Bend strength (1 → 0) at `t`, the distance in from the edge as a fraction of the bezel.
+ * A very steep fall right at the rim plus a softer tail, so the edge mirrors the backdrop and the middle stays flat.
  */
-export function createGlassMap(): string | null {
-  if (cached) return cached
-  if (typeof document === 'undefined') return null
+export function rimStrength(t: number): number {
+  if (t >= 1) return 0
+  return 0.45 * Math.exp(-32 * t) + 0.55 * Math.exp(-7.4 * t)
+}
+
+export interface GlassSlice { x: number; y: number; width: number; height: number }
+export const GLASS_SLICE_NAMES = ['top', 'right', 'bottom', 'left', 'topLeft', 'topRight', 'bottomRight', 'bottomLeft'] as const
+export type GlassSliceName = (typeof GLASS_SLICE_NAMES)[number]
+
+/**
+ * Where each tile sits on a rounded rectangle, in element pixels. The bezel is as wide as the corner radius.
+ * Edge strips come first and overlap the corners by 1px, so the corners paint over the join.
+ */
+export function glassSliceLayout(width: number, height: number, radius: number): Record<GlassSliceName, GlassSlice> {
+  const r = Math.max(0, Math.min(radius, width / 2, height / 2))
+  const right = Math.max(0, width - r)
+  const bottom = Math.max(0, height - r)
+  const inner = Math.max(0, r - 1)
+  const across = Math.max(0, width - 2 * r + 2)
+  const down = Math.max(0, height - 2 * r + 2)
+  return {
+    top: { x: inner, y: 0, width: across, height: r },
+    right: { x: right, y: inner, width: r, height: down },
+    bottom: { x: inner, y: bottom, width: across, height: r },
+    left: { x: 0, y: inner, width: r, height: down },
+    topLeft: { x: 0, y: 0, width: r, height: r },
+    topRight: { x: right, y: 0, width: r, height: r },
+    bottomRight: { x: right, y: bottom, width: r, height: r },
+    bottomLeft: { x: 0, y: bottom, width: r, height: r },
+  }
+}
+
+/** Offset vector (in units of bend strength) for one tile pixel. Positive pulls from further right / further down. */
+type Bend = (x: number, y: number) => readonly [number, number]
+
+function drawTile(width: number, height: number, bend: Bend): string | null {
   const canvas = document.createElement('canvas')
-  canvas.width = MAP_WIDTH
-  canvas.height = MAP_HEIGHT
+  canvas.width = width
+  canvas.height = height
   const ctx = canvas.getContext('2d')
   if (!ctx) return null
-  const img = ctx.createImageData(MAP_WIDTH, MAP_HEIGHT)
-  for (let y = 0; y < MAP_HEIGHT; y++) {
-    for (let x = 0; x < MAP_WIDTH; x++) {
-      const i = (y * MAP_WIDTH + x) * 4
-      img.data[i] = Math.round(128 + bend(x, MAP_WIDTH))
-      img.data[i + 1] = Math.round(128 + bend(y, MAP_HEIGHT))
-      img.data[i + 2] = 128
+  const img = ctx.createImageData(width, height)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4
+      const [dx, dy] = bend(x + 0.5, y + 0.5)
+      img.data[i] = Math.round(NEUTRAL + PEAK * dx)
+      img.data[i + 1] = Math.round(NEUTRAL + PEAK * dy)
       img.data[i + 3] = 255
     }
   }
   ctx.putImageData(img, 0, 0)
-  cached = canvas.toDataURL()
+  return canvas.toDataURL()
+}
+
+/** Radial bend around the arc centre (cx, cy) of one corner tile; neutral outside the arc. */
+const corner = (cx: number, cy: number): Bend => (x, y) => {
+  const distance = Math.hypot(cx - x, cy - y)
+  if (distance > TILE || distance === 0) return [0, 0]
+  const strength = rimStrength((TILE - distance) / TILE)
+  return [(strength * (cx - x)) / distance, (strength * (cy - y)) / distance]
+}
+
+export type GlassTiles = Record<GlassSliceName, string>
+
+let cached: GlassTiles | null = null
+
+/**
+ * The eight displacement tiles of the glass rim. Every edge samples inward, which reads as the backdrop
+ * reflected along the rim. Tiles are stretched to their slice, so one set fits every element size.
+ */
+export function createGlassTiles(): GlassTiles | null {
+  if (cached) return cached
+  if (typeof document === 'undefined') return null
+  const depth = (position: number) => rimStrength(position / TILE)
+  const specs: Record<GlassSliceName, [number, number, Bend]> = {
+    top: [1, TILE, (_x, y) => [0, depth(y)]],
+    right: [TILE, 1, x => [-depth(TILE - x), 0]],
+    bottom: [1, TILE, (_x, y) => [0, -depth(TILE - y)]],
+    left: [TILE, 1, x => [depth(x), 0]],
+    topLeft: [TILE, TILE, corner(TILE, TILE)],
+    topRight: [TILE, TILE, corner(0, TILE)],
+    bottomRight: [TILE, TILE, corner(0, 0)],
+    bottomLeft: [TILE, TILE, corner(TILE, 0)],
+  }
+  const tiles = {} as GlassTiles
+  for (const name of GLASS_SLICE_NAMES) {
+    const url = drawTile(...specs[name])
+    if (!url) return null
+    tiles[name] = url
+  }
+  cached = tiles
   return cached
 }
