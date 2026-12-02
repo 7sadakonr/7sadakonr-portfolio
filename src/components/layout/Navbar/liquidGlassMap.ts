@@ -8,21 +8,27 @@ export function supportsLiquidRefraction(): boolean {
   return chromium && !!CSS.supports?.('backdrop-filter', 'url(#x)')
 }
 
-/** Displacement scale for the glass filter: a full-strength rim pixel pulls from about half this far away. */
-export const REFRACTION_SCALE = 198
+/** Displacement scale for the glass filter. */
+export const REFRACTION_SCALE = 117
 
 const NEUTRAL = 128
 // Channel offset from neutral at the very edge.
-const PEAK = 126
+const PEAK = 96
+/**
+ * Furthest (px) the outermost rim pixel pulls its colour from. Kept under the shortest island height (45px),
+ * otherwise the rim samples outside the backdrop and smears into lines along the edge.
+ */
+export const MAX_RIM_SHIFT = (PEAK / 255) * REFRACTION_SCALE
 const TILE = 128
 
 /**
  * Bend strength (1 → 0) at `t`, the distance in from the edge as a fraction of the bezel.
- * A very steep fall right at the rim plus a softer tail, so the edge mirrors the backdrop and the middle stays flat.
+ * A quick fall right at the rim plus a softer tail, so the edge mirrors the backdrop and the middle stays flat.
+ * The fall is gentle enough that neighbouring rim pixels sample neighbouring colours, not skipped bands.
  */
 export function rimStrength(t: number): number {
   if (t >= 1) return 0
-  return 0.45 * Math.exp(-32 * t) + 0.55 * Math.exp(-7.4 * t)
+  return 0.3 * Math.exp(-24 * t) + 0.7 * Math.exp(-5 * t)
 }
 
 export interface GlassSlice { x: number; y: number; width: number; height: number }
