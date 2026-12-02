@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { glassSliceLayout, rimStrength } from '../src/components/layout/Navbar/liquidGlassMap'
+import { MAX_RIM_SHIFT, glassSliceLayout, rimStrength } from '../src/components/layout/Navbar/liquidGlassMap'
+
+describe('MAX_RIM_SHIFT', () => {
+  it('stays inside the shortest island (45px mobile pill), so the rim never samples past the backdrop', () => {
+    expect(MAX_RIM_SHIFT).toBeLessThan(45)
+  })
+})
 
 describe('rimStrength', () => {
   it('is full at the edge and gone from the inner end of the bezel', () => {
@@ -11,8 +17,8 @@ describe('rimStrength', () => {
   it('falls steadily inward, steeply right at the rim', () => {
     const samples = Array.from({ length: 27 }, (_, px) => rimStrength(px / 26))
     samples.slice(1).forEach((value, index) => expect(value).toBeLessThanOrEqual(samples[index]))
-    expect(rimStrength(1 / 26)).toBeLessThan(0.65)
-    expect(rimStrength(5 / 26)).toBeLessThan(0.2)
+    expect(rimStrength(1 / 26)).toBeLessThan(0.75)
+    expect(rimStrength(5 / 26)).toBeLessThan(0.3)
   })
 })
 

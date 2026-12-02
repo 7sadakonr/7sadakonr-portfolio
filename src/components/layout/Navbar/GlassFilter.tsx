@@ -14,7 +14,7 @@ const EMPTY_SIZE = { width: 0, height: 0 }
 
 /**
  * SVG filter for `backdrop-filter: url(#id)`: eight rim tiles assembled over a neutral flood drive one
- * displacement. Resizes are written straight to the tile attributes, so an animating element never re-renders React.
+ * displacement, smoothed by a hairline blur so the shifted rim reads as a curve, not bands. Resizes are written straight to the tile attributes, so an animating element never re-renders React.
  */
 export default function GlassFilter({ id, tiles, radius, size = EMPTY_SIZE, target }: GlassFilterProps) {
   const filterRef = useRef<SVGFilterElement>(null)
@@ -45,6 +45,7 @@ export default function GlassFilter({ id, tiles, radius, size = EMPTY_SIZE, targ
         {GLASS_SLICE_NAMES.map(name => <feMergeNode key={name} in={name} />)}
       </feMerge>
       <feDisplacementMap in="SourceGraphic" in2="map" scale={REFRACTION_SCALE} xChannelSelector="R" yChannelSelector="G" />
+      <feGaussianBlur stdDeviation={0.7} />
     </filter>
   </svg>
 }
